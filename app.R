@@ -261,10 +261,16 @@ shared_sidebar <- function() {
         radioButtons("plot_layout", "Plot layout",
                      choices = c("Individual" = "individual", "Combined grid" = "combined"),
                      selected = "individual"),
-        conditionalPanel(
-          "input.plot_layout == 'combined'",
-          numericInput("facet_ncol", "Columns in grid", value = 3, min = 1, max = 6, step = 1)
+        tags$div(
+          class = "small text-muted mb-1",
+          "Multi-gene figure (the combined grid, and every PNG/PDF/SVG/TIFF download):"
         ),
+        numericInput("facet_ncol", "Columns in grid", value = 3, min = 1, max = 6, step = 1),
+        radioButtons("y_axis_mode", "Y-axis range across genes",
+                     choices = c("Separate for each gene" = "free",
+                                 "Same for all genes" = "shared"),
+                     selected = "free"),
+        checkboxInput("repeat_y_title", "Repeat y-axis title on every panel", value = TRUE),
         sidebar_tip(
           radioButtons("error_type", "Error bars",
                        choices = c("SD" = "SD", "SEM" = "SEM", "95% CI" = "CI95"),
@@ -1028,7 +1034,10 @@ server <- function(input, output, session) {
   combined_plot <- reactive({
     do.call(make_combined_plot,
             c(list(analyzed(), stats_result(), ncol = facet_ncol(),
-                   sig_comparisons_all = visible_comps()), plot_args()))
+                   sig_comparisons_all = visible_comps(),
+                   y_axis = input$y_axis_mode %||% "free",
+                   repeat_y_title = !identical(input$repeat_y_title, FALSE)),
+              plot_args()))
   })
 
   # -- Plots --------------------------------------------------------------------

@@ -10,6 +10,11 @@ SUBGROUP_ALIASES <- c("subgroup", "sub group", "sub-group", "factor2", "factor 2
 REFERENCE_ALIASES <- c("ct_ref", "ct_reference", "reference", "reference gene",
                        "ref", "ref gene", "housekeeping", "hk", "hkg",
                        "ct reference", "ct ref")
+# Header spellings accepted for the group column (second column).
+GROUP_ALIASES <- c("group", "groups", "sample group", "treatment group", "genotype",
+                   "cohort", "arm", "class")
+# Header spellings that mark a leading row-number column.
+ROWNUM_HEADERS <- c("#", "no", "no.", "n", "idx", "index", "row", "row number")
 # Cell contents that mean "no Ct value" (case-insensitive).
 UNDETERMINED_TOKENS <- c("", "na", "n/a", "nan", "null", "undetermined", "undet",
                          "undeter", "no ct", "-", "--")
@@ -144,6 +149,44 @@ parse_pasted_text <- function(txt) {
 
   sep     <- guess_separator(lines[1])
   headers <- split_fields(lines[1], sep)
+  data    <- lapply(lines[-1], split_fields, sep = sep)
+  warnings <- character(0)
+
+  # A leading column of row numbers (pasted from Excel with the row header
+  # column, usually without a header of its own) is not data: drop it.
+  first_vals <- vapply(data, function(f) if (length(f)) f[1] else "", "")
+  all_int    <- length(first_vals) > 0 && all(grepl("^[0-9]+$", first_vals))
+  extra_field <- all_int && all(lengths(data) == length(headers) + 1L)
+  blank_head1 <- all_int && !nzchar(headers[1]) && all(lengths(data) == length(headers))
+  named_idx   <- all_int && tolower(headers[1]) %in% ROWNUM_HEADERS &&
+                 all(lengths(data) == length(headers))
+  if (extra_field || blank_head1 || named_idx) {
+    data <- lapply(data, function(f) f[-1])
+    if (!extra_field) headers <- headers[-1]
+    warnings <- c(warnings, "A leading column of row numbers was ignored.")
+  }
+
+  if (length(headers) < 3)
+    return(fail(paste0("Header has only ", length(headers),
+                       " column(s); expected at least 4: Sample, Group, Reference Ct, Gene1.")))
+
+  # No Group column? (second column is numeric and not called "Group".)
+  # Derive the group from the sample names: "C-TM_1", "C-TM_2" -> "C-TM".
+  second <- vapply(data, function(f) if (length(f) >= 2) f[2] else "", "")
+  if (!(tolower(headers[2]) %in% GROUP_ALIASES) && all(looks_numeric(second))) {
+    samples <- vapply(data, function(f) if (length(f)) f[1] else "", "")
+    derived <- trimws(sub("[-_ .]*(rep|r|n)?[0-9]+$", "", samples, ignore.case = TRUE))
+    derived[!nzchar(derived)] <- samples[!nzchar(derived)]
+    n_groups <- length(unique(derived))
+    if (n_groups < 2 || n_groups >= length(unique(samples)))
+      return(fail(paste0("There is no Group column and the groups could not be worked out from ",
+                         "the sample names. Add a second column called Group (e.g. Control / Treated).")))
+    headers <- c(headers[1], "Group", headers[-1])
+    data <- Map(function(f, g) c(f[1], g, f[-1]), data, derived)
+    warnings <- c(warnings, paste0("No Group column: groups were derived from the Sample names (",
+                                   paste(unique(derived), collapse = ", "),
+                                   "). Check them under Step 2, or add a Group column."))
+  }
   if (length(headers) < 4)
     return(fail(paste0("Header has only ", length(headers),
                        " column(s); expected at least 4: Sample, Group, Reference Ct, Gene1.")))
@@ -160,7 +203,8 @@ parse_pasted_text <- function(txt) {
 
   ref_idx <- which(h_low %in% REFERENCE_ALIASES)
   ref_idx <- ref_idx[ref_idx <= 5]
-  if (length(ref_idx) == 0) ref_idx <- if (has_sub) 4 else 3 else ref_idx <- ref_idx[1]
+  ref_guessed <- length(ref_idx) == 0
+  if (ref_guessed) ref_idx <- if (has_sub) 4 else 3 else ref_idx <- ref_idx[1]
   if (has_sub && ref_idx == sub_idx) ref_idx <- ref_idx + 1
 
   meta_idx  <- c(1, 2, if (has_sub) sub_idx, ref_idx)
@@ -174,10 +218,11 @@ parse_pasted_text <- function(txt) {
     return(fail(paste0("Duplicate gene column names: ",
                        paste(unique(gene_names[duplicated(gene_names)]), collapse = ", "))))
 
-  warnings <- character(0)
+  if (ref_guessed)
+    warnings <- c(warnings, paste0("'", headers[ref_idx], "' was used as the reference gene (the first ",
+                                   "Ct column). If that is wrong, name the reference column Ct_ref."))
   short_rows <- 0L
-  rows <- lapply(lines[-1], function(line) {
-    fields <- split_fields(line, sep)
+  rows <- lapply(data, function(fields) {
     if (length(fields) < max(meta_idx)) { short_rows <<- short_rows + 1L; return(NULL) }
     fields <- c(fields, rep("", max(0, max(gene_idx) - length(fields))))
     r <- data.frame(Sample = fields[1], Group = fields[2], stringsAsFactors = FALSE)

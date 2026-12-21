@@ -228,7 +228,8 @@ build_expression_plot <- function(full_df, stats_df,
                                   sig_format    = "exact",
                                   x_axis_var    = "Group",
                                   y_scale       = "log2",
-                                  point_size    = 3) {
+                                  point_size    = 3,
+                                  y_shared      = FALSE) {
   full_df$Gene  <- factor(full_df$Gene,  levels = unique(full_df$Gene))
   full_df$Group <- factor(full_df$Group, levels = unique(full_df$Group))
   err_fun <- make_err_fun(error_type)
@@ -291,7 +292,8 @@ build_expression_plot <- function(full_df, stats_df,
     theme(aspect.ratio = aspect_ratio)
 
   if (facet) {
-    p <- p + facet_wrap(~ Gene, scales = "free_y", ncol = ncol)
+    p <- p + facet_wrap(~ Gene, scales = if (isTRUE(y_shared)) "fixed" else "free_y",
+                        ncol = ncol)
   } else {
     p <- p + labs(title = as.character(full_df$Gene[1]))
   }
@@ -399,10 +401,69 @@ make_barplot <- function(full_df, stats_df, gene, ..., sig_comparisons = NULL) {
                         sig_comparisons = sig_comparisons, ...)
 }
 
-# Combined multi-gene figure using facet_wrap.
-make_combined_plot <- function(full_df, stats_df, ..., sig_comparisons_all = NULL) {
-  build_expression_plot(full_df, stats_df, facet = TRUE,
-                        sig_comparisons = sig_comparisons_all, ...)
+# Lays ggplots out on a grid. The result is a gtable (a grob), so it prints on
+# screen and ggsave() can write it. The source plots are kept as an attribute
+# so the PDF fallback can restyle them.
+assemble_grid <- function(plots, ncol) {
+  n    <- length(plots)
+  ncol <- max(1L, min(as.integer(ncol), n))
+  nrow <- ceiling(n / ncol)
+  gt <- gtable::gtable(widths  = grid::unit(rep(1, ncol), "null"),
+                       heights = grid::unit(rep(1, nrow), "null"))
+  idx <- seq_len(n)
+  grobs <- lapply(plots, ggplotGrob)
+  # Give every panel the same margins so panels (and their x-axes) line up
+  # even when tick labels differ in width.
+  if (n > 1 && length(unique(vapply(grobs, function(g) length(g$widths), 1L))) == 1L &&
+      length(unique(vapply(grobs, function(g) length(g$heights), 1L))) == 1L) {
+    w <- do.call(grid::unit.pmax, lapply(grobs, function(g) g$widths))
+    h <- do.call(grid::unit.pmax, lapply(grobs, function(g) g$heights))
+    for (i in idx) { grobs[[i]]$widths <- w; grobs[[i]]$heights <- h }
+  }
+  gt <- gtable::gtable_add_grob(gt, grobs,
+                                t = (idx - 1) %/% ncol + 1,
+                                l = (idx - 1) %%  ncol + 1,
+                                clip = "off")
+  attr(gt, "gg_plots") <- plots
+  attr(gt, "gg_ncol")  <- ncol
+  gt
+}
+
+# Combined multi-gene figure.
+#   y_axis = "free"   each gene has its own y-axis range (default)
+#   y_axis = "shared" all genes use one y-axis range
+#   repeat_y_title = TRUE draws the y-axis title on every panel (each gene is
+#   its own plot placed on a grid); FALSE uses a single facet_wrap figure
+#   with one title at the far left.
+make_combined_plot <- function(full_df, stats_df, ..., sig_comparisons_all = NULL,
+                               y_axis = "free", repeat_y_title = TRUE) {
+  args   <- list(...)
+  shared <- identical(y_axis, "shared")
+  genes  <- unique(as.character(full_df$Gene))
+  facet_plot <- function(a, y_shared) {
+    do.call(build_expression_plot,
+            c(list(full_df, stats_df, facet = TRUE, sig_comparisons = sig_comparisons_all,
+                   y_shared = y_shared), a))
+  }
+  if (!isTRUE(repeat_y_title) || length(genes) < 2) {
+    return(facet_plot(args, shared))
+  }
+  if (shared) {
+    # Common limits come from the pooled data, brackets included.
+    rng <- ggplot_build(facet_plot(args, TRUE))$layout$panel_scales_y[[1]]$range$range
+    if (is.null(args$y_min)) args["y_min"] <- list(rng[1])
+    if (is.null(args$y_max)) args["y_max"] <- list(rng[2])
+  }
+  # Gene titles use the facet title size, as in the facet version.
+  ts <- modifyList(DEFAULT_TEXT_SIZES, as.list(args$text_sizes))
+  ts$title <- ts$facet
+  args$text_sizes <- ts
+  plots <- lapply(genes, function(g) {
+    sub <- full_df[as.character(full_df$Gene) == g, , drop = FALSE]
+    do.call(build_expression_plot,
+            c(list(sub, stats_df, facet = FALSE, sig_comparisons = sig_comparisons_all), args))
+  })
+  assemble_grid(plots, if (is.null(args$ncol)) 3 else args$ncol)
 }
 
 # --- Paired / repeated-measures before-after plot --------------------------
@@ -518,7 +579,10 @@ save_plot_file <- function(file, plot, format, width_mm, height_mm, dpi = 300,
                   else if (fam %in% c("mono", "Courier New", "Courier")) "Courier"
                   else "Helvetica"
     # Remap the plot's font to a family the base pdf device knows.
-    plot <- plot + theme(text = element_text(family = pdf_family))
+    remap <- function(q) q + theme(text = element_text(family = pdf_family))
+    plot <- if (!inherits(plot, "ggplot") && !is.null(attr(plot, "gg_plots")))
+              assemble_grid(lapply(attr(plot, "gg_plots"), remap), attr(plot, "gg_ncol"))
+            else remap(plot)
     args$plot <- plot
     do.call(ggsave, c(args, list(device = "pdf", family = pdf_family)))
   } else {
