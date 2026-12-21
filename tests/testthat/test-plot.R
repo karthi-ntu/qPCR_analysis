@@ -6,6 +6,12 @@ source("../../R/plot.R")
 # Rendering (ggplot_build) is what catches theme/aesthetic errors; building
 # the ggplot object alone does not.
 renders <- function(p) {
+  if (inherits(p, "gtable")) {   # combined grid: check each gene's plot and the layout
+    for (q in attr(p, "gg_plots")) renders(q)
+    png(tempfile(fileext = ".png")); on.exit(dev.off())
+    expect_error(grid::grid.draw(p), NA)
+    return(invisible(p))
+  }
   expect_s3_class(p, "gg")
   expect_error(suppressWarnings(ggplot_build(p)), NA)
   invisible(p)
@@ -63,6 +69,9 @@ test_that("combined plot renders in both layouts, both scales and with all compa
   renders(make_combined_plot(x$fc, x$st, has_subgroup = TRUE, y_scale = "linear",
                              sig_comparisons_all = paste0(x$st$Gene, ": ", x$st$Comparison)))
   renders(make_combined_plot(x$fc, x$st, has_subgroup = TRUE, sig_comparisons_all = character(0)))
+  renders(make_combined_plot(x$fc, x$st, has_subgroup = TRUE, repeat_y_title = FALSE,
+                             y_axis = "shared"))
+  renders(make_combined_plot(x$fc, x$st, has_subgroup = TRUE, y_axis = "shared"))
   renders(make_barplot(x$fc, x$st, "G1", has_subgroup = TRUE, font_family = "Arial"))
 })
 
@@ -96,4 +105,34 @@ test_that("plots save to png and pdf at the requested size", {
   tmp2 <- tempfile(fileext = ".pdf")
   suppressWarnings(save_plot_file(tmp2, p, "pdf", 85, 85))
   expect_true(file.exists(tmp2) && file.size(tmp2) > 1000)
+})
+
+test_that("combined figure repeats the y title per gene and can share the y range", {
+  set.seed(1)
+  d <- expand.grid(rep = 1:3, Group = c("Ctrl", "Trt"), Gene = c("A", "B"),
+                   stringsAsFactors = FALSE)
+  d$Sample   <- paste0("s", seq_len(nrow(d)))
+  d$delta_ct <- ifelse(d$Gene == "A", 0, 3) * (d$Group == "Trt") + rnorm(nrow(d), 0, .1)
+  fc <- compute_fold_change(d, "Ctrl"); st <- run_stats(fc)
+
+  grid_p <- make_combined_plot(fc, st, control_group = "Ctrl")
+  expect_s3_class(grid_p, "gtable")
+  expect_length(attr(grid_p, "gg_plots"), 2)
+  ranges <- function(p) lapply(attr(p, "gg_plots"),
+                               function(q) ggplot_build(q)$layout$panel_params[[1]]$y.range)
+  r_free <- ranges(grid_p)
+  expect_false(isTRUE(all.equal(r_free[[1]], r_free[[2]])))
+
+  shared <- make_combined_plot(fc, st, control_group = "Ctrl", y_axis = "shared")
+  r_sh <- ranges(shared)
+  expect_equal(r_sh[[1]], r_sh[[2]])
+
+  facet <- make_combined_plot(fc, st, control_group = "Ctrl", repeat_y_title = FALSE)
+  expect_s3_class(facet, "gg")
+
+  for (fmt in c("png", "pdf", "svg")) {
+    f <- tempfile(fileext = paste0(".", fmt))
+    save_plot_file(f, grid_p, fmt, 150, 80)
+    expect_gt(file.size(f), 1000)
+  }
 })
