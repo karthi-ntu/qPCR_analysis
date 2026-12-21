@@ -71,3 +71,58 @@ test_that("missing_ct_cells lists the sample and gene", {
   expect_equal(length(m), 2)
   expect_true(any(grepl("reference", m)))
 })
+
+# Layout pasted straight from Excel: row numbers with no header, so every data
+# row has one more field than the header.
+user_paste <- paste0(
+  "Sample ID\tGroup\tHPTRT1\tMXD1\tTSPYL2\tCDK2AP2\n",
+  paste(sprintf("%d\t%s\t%s\t%.3f\t%.3f\t%.3f\t%.3f", 1:18,
+                rep(c("C-TM_1", "T-TM_1", "C-TM_2", "T-TM_2", "C-TM_3", "T-TM_3"), each = 3),
+                rep(c("control", "treated"), each = 3, times = 3),
+                21 + (1:18) / 10, 28 + (1:18) / 10, 22 + (1:18) / 10, 25 + (1:18) / 10),
+        collapse = "\n"), "\n")
+
+test_that("a leading unheaded row-number column is ignored", {
+  res <- parse_pasted_text(user_paste)
+  expect_true(res$ok)
+  expect_equal(nrow(res$wide), 18)
+  expect_equal(names(res$wide), c("Sample", "Group", "Ct_reference", "MXD1", "TSPYL2", "CDK2AP2"))
+  expect_equal(unique(res$wide$Group), c("control", "treated"))
+  expect_equal(res$wide$Sample[1:3], rep("C-TM_1", 3))
+  expect_equal(res$wide$Ct_reference[1], 21.1)
+  expect_false(anyNA(res$wide[, -(1:2)]))
+  expect_true(any(grepl("row numbers", res$warnings)))
+  expect_true(any(grepl("HPTRT1", res$warnings)))   # reference was guessed
+})
+
+test_that("row numbers under a blank or named first header are ignored too", {
+  a <- parse_pasted_text("\tSample\tGroup\tCt_ref\tG1\n1\tm1\tC\t13\t20\n2\tm2\tT\t13\t19\n")
+  b <- parse_pasted_text("#\tSample\tGroup\tCt_ref\tG1\n1\tm1\tC\t13\t20\n2\tm2\tT\t13\t19\n")
+  for (res in list(a, b)) {
+    expect_true(res$ok)
+    expect_equal(res$wide$Sample, c("m1", "m2"))
+    expect_equal(res$wide$G1, c(20, 19))
+  }
+})
+
+test_that("integer sample IDs are not mistaken for row numbers", {
+  res <- parse_pasted_text("Sample\tGroup\tCt_ref\tG1\n1\tC\t13\t20\n2\tT\t13\t19\n")
+  expect_true(res$ok)
+  expect_equal(res$wide$Sample, c("1", "2"))
+  expect_false(any(grepl("row numbers", res$warnings)))
+})
+
+test_that("a missing Group column is derived from the sample names", {
+  txt <- sub("\tGroup", "", gsub("\t(control|treated)\t", "\t", user_paste))
+  res <- parse_pasted_text(txt)
+  expect_true(res$ok)
+  expect_equal(unique(res$wide$Group), c("C-TM", "T-TM"))
+  expect_equal(nrow(res$wide), 18)
+  expect_true(any(grepl("No Group column", res$warnings)))
+})
+
+test_that("no Group column and no usable sample pattern gives a clear error", {
+  res <- parse_pasted_text("Sample\tCt_ref\tG1\tG2\nm1\t13\t20\t21\nm2\t13\t19\t22\n")
+  expect_false(res$ok)
+  expect_match(res$error, "Group")
+})
