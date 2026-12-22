@@ -122,7 +122,22 @@ test_that("a missing Group column is derived from the sample names", {
 })
 
 test_that("no Group column and no usable sample pattern gives a clear error", {
-  res <- parse_pasted_text("Sample\tCt_ref\tG1\tG2\nm1\t13\t20\t21\nm2\t13\t19\t22\n")
+  res <- parse_pasted_text(paste0("Sample\tCt_ref\tG1\tG2\n",
+                           paste(sprintf("%s\t%.2f\t%.2f\t%.2f", c("a", "b", "c", "d"),
+                                         c(13.1, 13.4, 12.9, 13.7), c(20.1, 19.2, 21.3, 18.8),
+                                         c(21.5, 22.1, 20.7, 23.0)), collapse = "\n"), "\n"))
   expect_false(res$ok)
   expect_match(res$error, "Group")
+})
+
+test_that("numeric group labels (dose, time) are kept as the Group column", {
+  # Regression: these used to be rejected ("no Group column") or silently
+  # replaced by groups derived from the sample names.
+  dose <- parse_pasted_text("Sample\tDose\tCt_ref\tG1\nm1\t0\t13\t20\nm2\t0\t13\t21\nm3\t10\t13\t19\nm4\t10\t13\t18\n")
+  expect_true(dose$ok)
+  expect_equal(unique(dose$wide$Group), c("0", "10"))
+  tm <- parse_pasted_text("Sample\tTime\tCt_ref\tG1\nctrl_1\t24\t13\t20\nctrl_2\t24\t13\t21\ntrt_1\t48\t13\t19\ntrt_2\t48\t13\t18\n")
+  expect_true(tm$ok)
+  expect_equal(unique(tm$wide$Group), c("24", "48"))
+  expect_false(any(grepl("No Group column", c(dose$warnings, tm$warnings))))
 })

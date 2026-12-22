@@ -173,7 +173,13 @@ parse_pasted_text <- function(txt) {
   # No Group column? (second column is numeric and not called "Group".)
   # Derive the group from the sample names: "C-TM_1", "C-TM_2" -> "C-TM".
   second <- vapply(data, function(f) if (length(f) >= 2) f[2] else "", "")
-  if (!(tolower(headers[2]) %in% GROUP_ALIASES) && all(looks_numeric(second))) {
+  # Only when column 2 looks like Ct values (numbers that are mostly unique);
+  # numeric group labels such as doses or time points (0, 10, 24, 48) repeat
+  # and are kept as the Group column.
+  second_num <- second[nzchar(second)]
+  ct_like <- length(second_num) > 0 && all(looks_numeric(second)) &&
+             length(unique(second_num)) > length(second_num) / 2
+  if (!(tolower(headers[2]) %in% GROUP_ALIASES) && ct_like) {
     samples <- vapply(data, function(f) if (length(f)) f[1] else "", "")
     derived <- trimws(sub("[-_ .]*(rep|r|n)?[0-9]+$", "", samples, ignore.case = TRUE))
     derived[!nzchar(derived)] <- samples[!nzchar(derived)]
