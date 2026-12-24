@@ -141,3 +141,22 @@ test_that("numeric group labels (dose, time) are kept as the Group column", {
   expect_equal(unique(tm$wide$Group), c("24", "48"))
   expect_false(any(grepl("No Group column", c(dose$warnings, tm$warnings))))
 })
+
+test_that("sample column holding repeating group labels (SC, ST, AC, AT) loads", {
+  # Excel paste: row numbers with no header, no Group column, sample names are
+  # group labels repeated on 3 rows each.
+  g  <- rep(c("SC", "ST", "AC", "AT"), each = 3)
+  ct <- function(base) sprintf("%.4f", base + seq_along(g) / 100)
+  txt <- paste0("Sample ID\tHPRTR1\tATF6\tMXD1\n",
+                paste(sprintf("%d\t%s\t%s\t%s\t%s", seq_along(g), g, ct(22), ct(21), ct(26)),
+                      collapse = "\n"), "\n")
+  res <- parse_pasted_text(txt)
+  expect_true(res$ok)
+  expect_equal(nrow(res$wide), 12)
+  expect_equal(names(res$wide), c("Sample", "Group", "Ct_reference", "ATF6", "MXD1"))
+  expect_equal(unique(res$wide$Group), c("SC", "ST", "AC", "AT"))
+  expect_equal(unique(res$wide$Sample), paste0(rep(c("SC", "ST", "AC", "AT"), each = 3), "_", 1:3)[1:12] |> unique())
+  expect_equal(length(unique(res$wide$Sample)), 12)
+  expect_true(any(grepl("repeat", res$warnings)))
+  expect_false(anyNA(res$wide[, -(1:2)]))
+})

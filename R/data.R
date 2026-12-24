@@ -184,11 +184,25 @@ parse_pasted_text <- function(txt) {
     derived <- trimws(sub("[-_ .]*(rep|r|n)?[0-9]+$", "", samples, ignore.case = TRUE))
     derived[!nzchar(derived)] <- samples[!nzchar(derived)]
     n_groups <- length(unique(derived))
-    if (n_groups < 2 || n_groups >= length(unique(samples)))
-      return(fail(paste0("There is no Group column and the groups could not be worked out from ",
-                         "the sample names. Add a second column called Group (e.g. Control / Treated).")))
+    if (n_groups < 2 || n_groups >= length(unique(samples))) {
+      # The sample column may itself hold group labels that repeat on several
+      # rows (SC, SC, SC, ST, ...). Then each row is its own replicate.
+      if (length(unique(samples)) >= 2 && length(unique(samples)) < length(samples)) {
+        derived <- samples
+        samples <- paste0(derived, "_", stats::ave(seq_along(derived), derived, FUN = seq_along))
+        warnings <- c(warnings, paste0("The Sample column holds group labels that repeat (",
+                                       paste(unique(derived), collapse = ", "),
+                                       "), so they were used as the groups and each row was ",
+                                       "numbered as its own sample (e.g. ", samples[1], "). ",
+                                       "Use Replicate type = Technical only if rows of the same ",
+                                       "group are repeat wells of one sample."))
+      } else {
+        return(fail(paste0("There is no Group column and the groups could not be worked out from ",
+                           "the sample names. Add a second column called Group (e.g. Control / Treated).")))
+      }
+    }
     headers <- c(headers[1], "Group", headers[-1])
-    data <- Map(function(f, g) c(f[1], g, f[-1]), data, derived)
+    data <- Map(function(f, id, g) c(id, g, f[-1]), data, samples, derived)
     warnings <- c(warnings, paste0("No Group column: groups were derived from the Sample names (",
                                    paste(unique(derived), collapse = ", "),
                                    "). Check them under Step 2, or add a Group column."))
